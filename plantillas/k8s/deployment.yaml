@@ -1,0 +1,42 @@
+# deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-service
+  namespace: my-service
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: my-service } }
+  template:
+    metadata:
+      labels: { app: my-service }
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/tu-org/my-service:${GIT_SHA}   # sustituye por el hash del commit en tu pipeline
+          ports: [{ containerPort: 8000 }]
+          env:
+            - name: DB_HOST
+              valueFrom: { configMapKeyRef: { name: my-service-config, key: DB_HOST } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: my-service-secrets, key: DB_PASSWORD } }
+          resources:
+            requests: { cpu: "250m", memory: "128Mi" }
+            limits:   { cpu: "500m", memory: "256Mi" }
+          livenessProbe:
+            httpGet: { path: /livez, port: 8000 }
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8000 }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /livez, port: 8000 }
+            periodSeconds: 10
+            failureThreshold: 30
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector: { matchLabels: { app: my-service } }
+                topologyKey: kubernetes.io/hostname

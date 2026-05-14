@@ -1,0 +1,69 @@
+# deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-service
+  namespace: my-service
+spec:
+  replicas: 3
+  selector: { matchLabels: { app: my-service } }
+  template:
+    metadata:
+      labels: { app: my-service }
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/tu-org/my-service:${GIT_SHA}   # sustituye por el hash del commit en tu pipeline
+          ports: [{ containerPort: 8000 }]
+          env:
+            - name: DB_HOST
+              valueFrom: { configMapKeyRef: { name: my-service-config, key: DB_HOST } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: my-service-secrets, key: DB_PASSWORD } }
+          resources:
+            requests: { cpu: "250m", memory: "128Mi" }
+            limits:   { cpu: "500m", memory: "256Mi" }
+          livenessProbe:
+            httpGet: { path: /livez, port: 8000 }
+            periodSeconds: 30
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8000 }
+            periodSeconds: 5
+          startupProbe:
+            httpGet: { path: /livez, port: 8000 }
+            periodSeconds: 10
+            failureThreshold: 30
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector: { matchLabels: { app: my-service } }
+                topologyKey: kubernetes.io/hostname
+---
+apiVersion: v1
+kind: Service
+metadata: { name: my-service, namespace: my-service }
+spec:
+  selector: { app: my-service }
+  ports: [{ port: 80, targetPort: 8000 }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: my-service-pdb, namespace: my-service }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: my-service } }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: my-service-hpa, namespace: my-service }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: my-service }
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }
